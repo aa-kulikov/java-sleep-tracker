@@ -77,4 +77,19 @@ class ChronotypeResolverTest {
         //Начало сессии после полуночи и подъём в 06:30 - "Голубь"
         assertEquals(Chronotype.PIGEON, result.getResult());
     }
+
+    @Test
+    void resolveSkylarkWhenNightHasMultipleSessions() {
+        ChronotypeResolver resolver = new ChronotypeResolver();
+        List<SleepingSession> sessions = List.of(
+                new SleepingSession(LocalDateTime.parse("2025-10-01T21:30"),
+                        LocalDateTime.parse("2025-10-02T02:00"), SleepQuality.NORMAL),
+                new SleepingSession(LocalDateTime.parse("2025-10-02T03:00"),
+                        LocalDateTime.parse("2025-10-02T06:45"), SleepQuality.GOOD));
+
+        SleepAnalysisResult result = resolver.apply(sessions);
+
+        //Две сессии в течение одной ночи, - уснул до 22:00, проснулся до 7:00 — Жаворонок
+        assertEquals(Chronotype.SKYLARK, result.getResult());
+    }
 }

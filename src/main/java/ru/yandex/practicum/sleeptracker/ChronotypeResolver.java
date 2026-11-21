@@ -1,9 +1,12 @@
 package ru.yandex.practicum.sleeptracker;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -15,14 +18,24 @@ public class ChronotypeResolver implements Function<List<SleepingSession>, Sleep
     private static final LocalTime LATE_TIME_TO_WAKEUP = LocalTime.of(9, 0);
     private static final LocalTime EARLY_TIME_TO_SLEEP = LocalTime.of(22, 0);
     private static final LocalTime EARLY_TIME_TO_WAKEUP = LocalTime.of(7, 0);
-    private static final LocalTime MIDDLE_OF_DAY = LocalTime.of(12, 0);
-    private static final LocalTime NIGHT_END = LocalTime.of(6, 0);
 
     @Override
     public SleepAnalysisResult apply(List<SleepingSession> sessions) {
-        Map<Chronotype, Long> chronotypeCounts = sessions.stream()
+        if (sessions == null || sessions.isEmpty()) {
+            return new SleepAnalysisResult(DESCRIPTION, Chronotype.PIGEON);
+        }
+
+        Map<LocalDate, List<SleepingSession>> nightsMap = sessions.stream()
+                .filter(Objects::nonNull)
                 .filter(new NightSleepFilter())
-                .map(this::resolveSessionChronotype)
+                .collect(Collectors.groupingBy(this::resolveNightDate));
+
+        if (nightsMap.isEmpty()) {
+            return new SleepAnalysisResult(DESCRIPTION, Chronotype.PIGEON);
+        }
+
+        Map<Chronotype, Long> chronotypeCounts = nightsMap.entrySet().stream()
+                .map(entry -> resolveNightChronotype(entry.getKey(), entry.getValue()))
                 .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
 
         if (chronotypeCounts.isEmpty()) {
@@ -36,28 +49,48 @@ public class ChronotypeResolver implements Function<List<SleepingSession>, Sleep
                 .map(Map.Entry::getKey)
                 .toList();
 
-        Chronotype result;
+        Chronotype result = Chronotype.PIGEON;
         if (topChronotypes.size() == 1) {
             result = topChronotypes.getFirst();
-        } else {
-            result = Chronotype.PIGEON;
         }
 
         return new SleepAnalysisResult(DESCRIPTION, result);
     }
 
-    private Chronotype resolveSessionChronotype(SleepingSession session) {
-        LocalTime start = session.getDateTimeStart().toLocalTime();
-        LocalTime end = session.getDateTimeEnd().toLocalTime();
+    private LocalDate resolveNightDate(SleepingSession session) {
+        LocalDate startDate = session.getDateTimeStart().toLocalDate();
+        LocalDate endDate = session.getDateTimeEnd().toLocalDate();
 
-        if ((start.isAfter(LATE_TIME_TO_SLEEP) || start.isBefore(NIGHT_END))
-                && end.isAfter(LATE_TIME_TO_WAKEUP)) {
+        return startDate.datesUntil(endDate.plusDays(1))
+                .filter(date -> NightSleepFilter.overlapsNight(session, date))
+                .findFirst()
+                .orElse(endDate);
+    }
+
+    private Chronotype resolveNightChronotype(LocalDate nightDate, List<SleepingSession> nightSessions) {
+        LocalDateTime earliestSleep = nightSessions.stream()
+                .map(SleepingSession::getDateTimeStart)
+                .min(LocalDateTime::compareTo)
+                .orElseThrow();
+
+        LocalDateTime latestWakeup = nightSessions.stream()
+                .map(SleepingSession::getDateTimeEnd)
+                .max(LocalDateTime::compareTo)
+                .orElseThrow();
+
+        LocalDate previousDay = nightDate.minusDays(1);
+
+        LocalDateTime owlSleepThreshold = previousDay.atTime(LATE_TIME_TO_SLEEP);
+        LocalDateTime owlWakeupThreshold = nightDate.atTime(LATE_TIME_TO_WAKEUP);
+
+        if (earliestSleep.isAfter(owlSleepThreshold) && latestWakeup.isAfter(owlWakeupThreshold)) {
             return Chronotype.OWL;
         }
 
-        if (start.isAfter(MIDDLE_OF_DAY)
-                && start.isBefore(EARLY_TIME_TO_SLEEP)
-                && end.isBefore(EARLY_TIME_TO_WAKEUP)) {
+        LocalDateTime skylarkSleepThreshold = previousDay.atTime(EARLY_TIME_TO_SLEEP);
+        LocalDateTime skylarkWakeupThreshold = nightDate.atTime(EARLY_TIME_TO_WAKEUP);
+
+        if (earliestSleep.isBefore(skylarkSleepThreshold) && latestWakeup.isBefore(skylarkWakeupThreshold)) {
             return Chronotype.SKYLARK;
         }
 
